@@ -6,6 +6,14 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+### Added
+
+- Added a theme mode setting with System, Light, and Dark options. System mode now follows the operating system appearance immediately.
+
+### Fixed
+
+- Fixed the Windows taskbar widget sometimes ignoring double-clicks after the main window was minimized or the app had been running for a long time; double-click actions now restore the main window or toggle the floating widget on the main thread.
+
 ## [0.110.2] - 2026-10-01
 
 ### Fixed
