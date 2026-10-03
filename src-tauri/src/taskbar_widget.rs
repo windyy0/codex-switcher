@@ -90,6 +90,7 @@ struct WidgetModel {
     account: String,
     layout: TaskbarLayout,
     reset_display: TaskbarResetDisplay,
+    double_click_action: TaskbarDoubleClickAction,
     enabled: bool,
     chinese: bool,
     width: i32,
@@ -143,6 +144,7 @@ fn refresh_model(usage: Option<&UsageInfo>) {
         model.enabled = settings.taskbar.enabled;
         model.layout = settings.taskbar.layout;
         model.reset_display = settings.taskbar.reset_display;
+        model.double_click_action = settings.taskbar.double_click_action;
         model.width = settings
             .taskbar
             .width
@@ -1319,16 +1321,19 @@ fn is_dark_mode() -> bool {
 }
 
 fn handle_double_click() {
-    let Some(app) = APP.get() else {
+    let Some(app) = APP.get().cloned() else {
         return;
     };
-    let action = load_app_settings()
-        .unwrap_or_default()
-        .taskbar
-        .double_click_action;
-    match action {
-        TaskbarDoubleClickAction::ToggleFloating => crate::floating::toggle(app),
-        TaskbarDoubleClickAction::OpenMain => crate::commands::restore_main_window(app),
+    let action = MODEL
+        .lock()
+        .map(|model| model.double_click_action)
+        .unwrap_or_default();
+    let action_app = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || match action {
+        TaskbarDoubleClickAction::ToggleFloating => crate::floating::toggle(&action_app),
+        TaskbarDoubleClickAction::OpenMain => crate::commands::restore_main_window(&action_app),
+    }) {
+        eprintln!("Failed to dispatch taskbar double-click action: {error}");
     }
 }
 
