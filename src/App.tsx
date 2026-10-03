@@ -43,8 +43,10 @@ import { accountHealthBlocksAccountActions } from "./lib/accountHealth";
 import {
   applyTheme,
   readStoredTheme,
+  readSystemTheme,
   THEME_CHANGED_EVENT,
   THEME_STORAGE_KEY,
+  type ResolvedTheme,
   type ThemeMode,
 } from "./lib/theme";
 import {
@@ -366,6 +368,7 @@ function App() {
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredTheme);
+  const [systemResolvedTheme, setSystemResolvedTheme] = useState<ResolvedTheme>(readSystemTheme);
   const [languagePreference, setLanguagePreference] = useState<AppLanguage>(
     getLanguagePreference
   );
@@ -393,6 +396,7 @@ function App() {
   // Tracks the last calendar date (YYYY-MM-DD) each scheduled time fired on,
   // so each time triggers at most once per day.
   const timedWarmupLastFireRef = useRef<Record<string, string>>(readStoredTimedWarmupLedger());
+  const resolvedTheme: ResolvedTheme = themeMode === "system" ? systemResolvedTheme : themeMode;
 
   const updatePendingTraySwitch = useCallback((accountId: string | null) => {
     pendingTraySwitchAccountIdRef.current = accountId;
@@ -662,6 +666,22 @@ function App() {
   }, [selectedAccountId]);
 
   useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = (event?: MediaQueryListEvent) => {
+      const matches = event?.matches ?? mediaQuery.matches;
+      setSystemResolvedTheme(matches ? "dark" : "light");
+    };
+
+    handleChange();
+    mediaQuery.addEventListener("change", handleChange);
+    return () => {
+      mediaQuery.removeEventListener("change", handleChange);
+    };
+  }, []);
+
+  useEffect(() => {
     applyTheme(themeMode);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, themeMode);
@@ -674,7 +694,7 @@ function App() {
         .then(({ emit }) => emit(THEME_CHANGED_EVENT, themeMode))
         .catch((err) => console.error("Failed to sync tray theme:", err));
     }
-  }, [themeMode]);
+  }, [systemResolvedTheme, themeMode]);
 
   useEffect(
     () => subscribeLanguagePreference(setLanguagePreference),
@@ -2567,11 +2587,34 @@ function App() {
                 </>
               )}
               <button
-                onClick={() => setThemeMode((prev) => (prev === "dark" ? "light" : "dark"))}
+                onClick={() =>
+                  setThemeMode((prev) =>
+                    prev === "system"
+                      ? resolvedTheme === "dark"
+                        ? "light"
+                        : "dark"
+                      : prev === "dark"
+                        ? "light"
+                        : "dark"
+                  )
+                }
                 className="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-lg text-gray-700 transition-colors hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                data-tooltip={themeMode === "dark" ? t("header.lightMode") : t("header.darkMode")}
+                data-tooltip={
+                  themeMode === "system"
+                    ? t("header.systemMode")
+                    : resolvedTheme === "dark"
+                      ? t("header.lightMode")
+                      : t("header.darkMode")
+                }
+                aria-label={
+                  themeMode === "system"
+                    ? t("header.systemMode")
+                    : resolvedTheme === "dark"
+                      ? t("header.lightMode")
+                      : t("header.darkMode")
+                }
               >
-                {themeMode === "dark" ? "☀" : "☾"}
+                {themeMode === "system" ? "◐" : resolvedTheme === "dark" ? "☀" : "☾"}
               </button>
 
               <button
@@ -2766,6 +2809,47 @@ function App() {
                       </div>
                     </div>
                   )}
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                {t("settings.appearanceSection")}
+              </h3>
+              <div className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="font-semibold text-gray-900 dark:text-gray-100">
+                    {t("settings.themeMode")}
+                  </div>
+                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    {t("settings.themeDescription")}
+                  </p>
+                </div>
+                <div
+                  className="flex shrink-0 flex-wrap gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 dark:border-gray-700 dark:bg-gray-950"
+                  role="group"
+                  aria-label={t("settings.themeMode")}
+                >
+                  {([
+                    ["system", "themeSystem"],
+                    ["light", "themeLight"],
+                    ["dark", "themeDark"],
+                  ] as const).map(([mode, labelKey]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={themeMode === mode}
+                      onClick={() => setThemeMode(mode)}
+                      className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                        themeMode === mode
+                          ? "bg-gray-900 text-white shadow-sm dark:bg-gray-100 dark:text-gray-900"
+                          : "text-gray-600 hover:bg-white hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                      }`}
+                    >
+                      {t(`settings.${labelKey}`)}
+                    </button>
+                  ))}
                 </div>
               </div>
             </section>
