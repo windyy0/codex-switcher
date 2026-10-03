@@ -6,6 +6,8 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+## [0.110.3] - 2026-10-04
+
 ### Added
 
 - Added a theme mode setting with System, Light, and Dark options. System mode now follows the operating system appearance immediately.
