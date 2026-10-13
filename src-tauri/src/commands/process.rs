@@ -25,7 +25,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::{
     core::PWSTR,
     Win32::{
-        Foundation::{CloseHandle, BOOL, ERROR_NO_MORE_FILES, FILETIME, HANDLE, HWND, LPARAM},
+        Foundation::{
+            CloseHandle, BOOL, ERROR_NO_MORE_FILES, FILETIME, HANDLE, HWND, LPARAM, RECT,
+        },
         System::{
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -42,8 +44,10 @@ use windows::{
                 VK_CONTROL, VK_Q,
             },
             WindowsAndMessaging::{
-                EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
-                IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
+                EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
+                GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+                IsWindowVisible, SetForegroundWindow, GA_ROOT, GUITHREADINFO, GUI_INMENUMODE,
+                GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_EXSTYLE, GWL_STYLE,
             },
         },
     },
@@ -459,8 +463,23 @@ fn windows_force_taskkill_args(pid: u32) -> Vec<String> {
 #[cfg(windows)]
 struct WindowsQuitWindow {
     pid: u32,
-    visible: Option<HWND>,
-    hidden: Option<HWND>,
+    visible: Option<(i32, HWND)>,
+    hidden: Option<(i32, HWND)>,
+}
+
+#[cfg(windows)]
+impl WindowsQuitWindow {
+    fn best_window(self) -> Option<HWND> {
+        // After app activation, prefer a visible browser window. Hidden
+        // prewarm windows can score higher than a frameless main window.
+        // Scores below the browser-class baseline identify utility windows;
+        // those must not win over a still-hidden main window.
+        const BROWSER_WINDOW_BASELINE: i32 = 100;
+        self.visible
+            .filter(|(score, _)| *score >= BROWSER_WINDOW_BASELINE)
+            .or(self.hidden)
+            .map(|(_, hwnd)| hwnd)
+    }
 }
 
 #[cfg(windows)]
@@ -481,35 +500,115 @@ fn windows_key_input(key: VIRTUAL_KEY, released: bool) -> INPUT {
 
 #[cfg(windows)]
 fn request_windows_app_quit(pid: u32) -> bool {
-    let mut window = WindowsQuitWindow {
-        pid,
-        visible: None,
-        hidden: None,
-    };
-    let _ = unsafe {
-        EnumWindows(
-            Some(find_windows_quit_window),
-            LPARAM((&mut window as *mut WindowsQuitWindow) as isize),
-        )
-    };
-    let Some(hwnd) = window.visible.or(window.hidden) else {
-        return false;
-    };
+    request_windows_app_quit_with_activation(pid, || {
+        desktop_reopen::activate_running_windows_desktop(pid)
+    })
+}
 
-    // WM_CLOSE only hides Codex in the tray. Its Windows app menu binds
-    // Ctrl+Q to the Quit role, which runs the app's cleanup and confirmation.
-    let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
-    let _ = unsafe { SetForegroundWindow(hwnd) };
-    for _ in 0..5 {
-        if unsafe { GetForegroundWindow() } == hwnd {
-            break;
+#[cfg(windows)]
+fn request_windows_app_quit_with_activation(
+    pid: u32,
+    activate: impl FnOnce() -> Result<(), String>,
+) -> bool {
+    if activate().is_err() {
+        return false;
+    }
+    request_windows_quit_after_activation(pid)
+}
+
+#[cfg(windows)]
+fn request_windows_quit_after_activation(pid: u32) -> bool {
+    // Showing only the HWND leaves Electron's content tree hidden: SendInput
+    // succeeds but the menu accelerator is ignored. The caller must first
+    // activate the application through its own single-instance show handler.
+    // Activation can replace a window, so enumerate again on each attempt.
+    retry_windows_quit_request(Duration::from_secs(3), || {
+        let mut window = WindowsQuitWindow {
+            pid,
+            visible: None,
+            hidden: None,
+        };
+        let enumeration = unsafe {
+            EnumWindows(
+                Some(find_windows_quit_window),
+                LPARAM((&mut window as *mut WindowsQuitWindow) as isize),
+            )
+        };
+        if enumeration.is_err() {
+            return Some(false);
         }
-        std::thread::sleep(Duration::from_millis(20));
+        let Some(hwnd) = window.best_window() else {
+            return None;
+        };
+        if !windows_quit_window_belongs_to_process(hwnd, pid) {
+            return Some(false);
+        }
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return None;
+        }
+        // An active tray menu can reject the first activation request. Retry
+        // after it closes instead of merely polling a request that was denied.
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        if !windows_quit_window_is_ready(hwnd, pid) {
+            return None;
+        }
+        Some(send_windows_ctrl_q(hwnd, pid))
+    })
+}
+
+#[cfg(any(windows, test))]
+fn retry_windows_quit_request(
+    timeout: Duration,
+    mut attempt: impl FnMut() -> Option<bool>,
+) -> bool {
+    let started = Instant::now();
+    loop {
+        if let Some(result) = attempt() {
+            return result;
+        }
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
-    if unsafe { GetForegroundWindow() } != hwnd {
+}
+
+#[cfg(windows)]
+fn windows_quit_window_belongs_to_process(hwnd: HWND, pid: u32) -> bool {
+    let mut window_pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut window_pid)) };
+    pid != 0 && window_pid == pid && unsafe { IsWindow(hwnd) }.as_bool()
+}
+
+#[cfg(windows)]
+fn windows_quit_window_is_ready(hwnd: HWND, pid: u32) -> bool {
+    if !windows_quit_window_belongs_to_process(hwnd, pid)
+        || unsafe { GetForegroundWindow() } != hwnd
+        || !unsafe { IsWindowVisible(hwnd) }.as_bool()
+    {
         return false;
     }
+    let thread_id = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetGUIThreadInfo(thread_id, &mut info) }.is_err() {
+        return false;
+    }
+    info.hwndActive == hwnd
+        && unsafe { GetAncestor(info.hwndFocus, GA_ROOT) } == hwnd
+        && info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)
+            == Default::default()
+}
 
+#[cfg(windows)]
+fn send_windows_ctrl_q(hwnd: HWND, pid: u32) -> bool {
+    // Recheck immediately before global input injection. Never send Ctrl+Q
+    // to whichever unrelated app happens to own the foreground after a failure.
+    if !windows_quit_window_is_ready(hwnd, pid) {
+        return false;
+    }
     let inputs = [
         windows_key_input(VK_CONTROL, false),
         windows_key_input(VK_Q, false),
@@ -518,8 +617,14 @@ fn request_windows_app_quit(pid: u32) -> bool {
     ];
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent != inputs.len() as u32 {
-        let release = [windows_key_input(VK_CONTROL, true)];
-        unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+        if sent > 0 {
+            // Partial input may leave either Q or Ctrl held down.
+            let release = [
+                windows_key_input(VK_Q, true),
+                windows_key_input(VK_CONTROL, true),
+            ];
+            unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+        }
         return false;
     }
     true
@@ -535,15 +640,80 @@ unsafe extern "system" fn find_windows_quit_window(hwnd: HWND, state: LPARAM) ->
     }
     let mut class = [0u16; 64];
     let length = unsafe { GetClassNameW(hwnd, &mut class) };
-    if !String::from_utf16_lossy(&class[..length as usize]).starts_with("Chrome_WidgetWin_") {
+    let class = &class[..length as usize];
+    let score = windows_quit_window_score(hwnd, class);
+    let Some(score) = score else {
         return true.into();
+    };
+    let slot = if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        &mut window.visible
+    } else {
+        &mut window.hidden
+    };
+    if slot.as_ref().is_none_or(|(best, _)| score > *best) {
+        *slot = Some((score, hwnd));
     }
-    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
-        window.visible = Some(hwnd);
-        return false.into();
-    }
-    window.hidden.get_or_insert(hwnd);
     true.into()
+}
+
+#[cfg(windows)]
+fn windows_quit_window_score(hwnd: HWND, class: &[u16]) -> Option<i32> {
+    let class = String::from_utf16_lossy(class);
+    if !class.starts_with("Chrome_WidgetWin_") {
+        return None;
+    }
+
+    let mut title = [0u16; 128];
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title) };
+    let title = String::from_utf16_lossy(&title[..title_len.max(0) as usize]);
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    let mut rect = RECT::default();
+    let has_area = unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+        && rect.right > rect.left
+        && rect.bottom > rect.top;
+
+    Some(score_windows_quit_window(
+        &class, style, ex_style, &title, has_area,
+    ))
+}
+
+#[cfg(any(windows, test))]
+fn score_windows_quit_window(
+    class: &str,
+    style: u32,
+    ex_style: u32,
+    title: &str,
+    has_area: bool,
+) -> i32 {
+    const WS_CAPTION_STYLE: u32 = 0x00C0_0000;
+    const WS_EX_TOOLWINDOW_STYLE: u32 = 0x0000_0080;
+    const WS_EX_APPWINDOW_STYLE: u32 = 0x0004_0000;
+
+    // Electron creates several hidden utility windows. Prefer the normal
+    // browser window (class 1, caption, and a real rectangle) over message or
+    // tray helper windows, while keeping a fallback for older builds.
+    let mut score = if class == "Chrome_WidgetWin_1" {
+        100
+    } else {
+        0
+    };
+    if style & WS_CAPTION_STYLE != 0 {
+        score += 40;
+    }
+    if ex_style & WS_EX_APPWINDOW_STYLE != 0 {
+        score += 50;
+    }
+    if ex_style & WS_EX_TOOLWINDOW_STYLE != 0 {
+        score -= 50;
+    }
+    if !title.trim().is_empty() {
+        score += 20;
+    }
+    if has_area {
+        score += 10;
+    }
+    score
 }
 
 fn close_process(pid: u32, force: bool) -> bool {
@@ -1256,8 +1426,8 @@ mod tests {
         classify_windows_codex_processes, is_recent_windows_process_start,
         is_supported_local_app_data_codex_path, is_supported_program_files_codex_path,
         is_windows_codex_candidate, is_windows_codex_root_process, normalize_windows_path,
-        unix_close_signal, utf16_c_string, windows_force_taskkill_args,
-        windows_path_relative_to_root, WindowsProcessEntry,
+        retry_windows_quit_request, score_windows_quit_window, unix_close_signal, utf16_c_string,
+        windows_force_taskkill_args, windows_path_relative_to_root, WindowsProcessEntry,
     };
 
     #[test]
@@ -1265,6 +1435,54 @@ mod tests {
         assert_eq!(unix_close_signal(false), "-TERM");
         assert_eq!(unix_close_signal(true), "-9");
         assert_eq!(windows_force_taskkill_args(42), ["/F", "/T", "/PID", "42"]);
+    }
+
+    #[test]
+    fn prefers_a_real_hidden_browser_window_for_graceful_close() {
+        let captioned_main =
+            score_windows_quit_window("Chrome_WidgetWin_1", 0x00C0_0000, 0x0004_0000, "", true);
+        let title_only_helper =
+            score_windows_quit_window("Chrome_WidgetWin_1", 0, 0x0000_0080, "ChatGPT", true);
+        let tray_helper =
+            score_windows_quit_window("Chrome_WidgetWin_0", 0, 0x0000_0080, "", false);
+
+        assert!(captioned_main > title_only_helper);
+        assert!(title_only_helper > tray_helper);
+    }
+
+    #[test]
+    fn retries_quit_activation_after_a_temporary_menu_block() {
+        let mut attempts = 0;
+        assert!(retry_windows_quit_request(
+            std::time::Duration::from_secs(1),
+            || {
+                attempts += 1;
+                // The menu rejects activation twice before closing.
+                (attempts == 3).then_some(true)
+            }
+        ));
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn denied_quit_activation_times_out_without_reporting_success() {
+        assert!(!retry_windows_quit_request(
+            std::time::Duration::ZERO,
+            || None
+        ));
+    }
+
+    #[test]
+    fn lost_quit_target_or_failed_input_stops_retrying() {
+        let mut attempts = 0;
+        assert!(!retry_windows_quit_request(
+            std::time::Duration::from_secs(1),
+            || {
+                attempts += 1;
+                Some(false)
+            }
+        ));
+        assert_eq!(attempts, 1);
     }
 
     fn windows_process(
@@ -1761,6 +1979,10 @@ mod tests {
             .all(|process| !process.name.is_empty() && pids.insert(process.process_id)));
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "windows_quit_tests.rs"]
+mod windows_quit_tests;
 
 #[cfg(any(windows, test))]
 fn windows_has_descendant_matching<F>(

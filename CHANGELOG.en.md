@@ -6,6 +6,10 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed graceful close bringing Codex to the foreground without exiting when it was only running in the Windows tray. Codex now restores its own main window before running its normal quit flow; the window may briefly appear during closing.
+
 ## [0.110.3] - 2026-10-04
 
 ### Added

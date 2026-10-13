@@ -113,6 +113,25 @@ pub(super) fn capture_desktops(pids: &[u32]) -> Result<Vec<CapturedDesktop>, Str
     Ok(desktops)
 }
 
+#[cfg(windows)]
+pub(super) fn activate_running_windows_desktop(pid: u32) -> Result<(), String> {
+    let desktop = capture_desktops(&[pid])?
+        .into_iter()
+        .find(|desktop| desktop.pid == pid)
+        .ok_or_else(|| "Could not identify the running Codex desktop for activation".to_string())?;
+    if !super::process_exists(pid) {
+        return Err("The Codex desktop exited before activation".into());
+    }
+    // A second launch reaches Codex's single-instance activation handler, which
+    // calls BrowserWindow.show()/focus() and restores Electron's content tree.
+    // Only use the trusted installation captured for this exact process.
+    if launch_desktop(&desktop.target) {
+        Ok(())
+    } else {
+        Err("Could not activate the captured Codex desktop".into())
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn mac_bundle_path(command: &str, process_name: Option<&str>) -> Option<String> {
     let executable_suffix = match process_name? {
