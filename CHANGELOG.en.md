@@ -6,6 +6,18 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+### Added
+
+- The Windows floating widget can show either a countdown or the exact reset time. Both modes identify the quota window and switch to the weekly reset when the weekly quota is exhausted or the primary reset time is unavailable.
+
+### Improved
+
+- The Windows taskbar widget adjusts its width to fit its content, reducing empty space after short account names and reset times. The existing width presets now set the maximum width.
+
+### Fixed
+
+- Switching between Accounts and Settings now scrolls to the top of the destination page.
+
 ## [0.110.4] - 2026-10-13
 
 ### Fixed
