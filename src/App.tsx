@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { version as appVersion } from "../package.json";
@@ -359,6 +359,9 @@ function App() {
   const [timedWarmupRunning, setTimedWarmupRunning] = useState(false);
   const [timedWarmupDraft, setTimedWarmupDraft] = useState("");
   const [currentPage, setCurrentPage] = useState<"accounts" | "settings">("accounts");
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [currentPage]);
   const [maskedAccounts, setMaskedAccounts] = useState<Set<string>>(new Set());
   const [otherAccountsSort, setOtherAccountsSort] = useState<OtherAccountsSort>("recommended");
   const [accountLayout, setAccountLayout] = useState<AccountLayoutMode>(readStoredAccountLayout);
@@ -3082,7 +3085,7 @@ function App() {
       </main>
 
       {currentPage === "accounts" && accountLayout === "list" && selectedAccount && (
-        <div className="fixed inset-0 z-[45] flex justify-end" role="dialog" aria-modal="true" aria-labelledby="account-details-title">
+        <div className="fixed inset-0 z-45 flex justify-end" role="dialog" aria-modal="true" aria-labelledby="account-details-title">
           <button
             type="button"
             className="absolute inset-0 bg-gray-950/35 backdrop-blur-[1px]"
@@ -3172,7 +3175,7 @@ function App() {
               : "bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-900/30 dark:text-amber-200 dark:border-amber-700"
           }`}
         >
-          <span className="min-w-0 break-words">{warmupToast.message}</span>
+          <span className="min-w-0 wrap-break-word">{warmupToast.message}</span>
           <button
             type="button"
             onClick={dismissWarmupToast}
