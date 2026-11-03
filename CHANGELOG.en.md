@@ -6,6 +6,8 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+## [0.110.5] - 2026-11-03
+
 ### Added
 
 - The Windows floating widget can show either a countdown or the exact reset time. Both modes identify the quota window and switch to the weekly reset when the weekly quota is exhausted or the primary reset time is unavailable.
