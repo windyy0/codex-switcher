@@ -321,13 +321,64 @@ fn widget_thread() {
     }
 }
 
-fn taskbar_width(dpi: i32) -> i32 {
-    let logical_width = MODEL
+unsafe fn widget_font(dpi: i32) -> windows::Win32::Graphics::Gdi::HFONT {
+    CreateFontW(
+        -(9 * dpi / 72),
+        0,
+        0,
+        0,
+        FW_NORMAL.0 as i32,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET.0 as u32,
+        0,
+        0,
+        DEFAULT_QUALITY.0 as u32,
+        0,
+        w!("Microsoft YaHei"),
+    )
+}
+
+unsafe fn taskbar_width(taskbar: HWND, dpi: i32) -> i32 {
+    let max_width = MODEL
         .lock()
         .map(|model| model.width)
         .unwrap_or(TASKBAR_MIN_WIDTH)
-        .clamp(TASKBAR_MIN_WIDTH, TASKBAR_MAX_WIDTH);
-    logical_width * dpi / 96
+        .clamp(TASKBAR_MIN_WIDTH, TASKBAR_MAX_WIDTH)
+        * dpi
+        / 96;
+
+    let dc = GetDC(taskbar);
+    if dc.0.is_null() {
+        return max_width;
+    }
+    let font = widget_font(dpi);
+    if font.0.is_null() {
+        let _ = ReleaseDC(taskbar, dc);
+        return max_width;
+    }
+    let old_font = SelectObject(dc, font);
+    let (layout, line1, line2, _, api_mode) = formatted_lines();
+    let account_margin = account_safe_margin(dpi);
+    let content_width = if !api_mode && layout == TaskbarLayout::Detailed {
+        let [_, reset, _, account] = formatted_detailed_cells();
+        detailed_second_left(dpi)
+            + text_width(dc, &reset).max(text_width(dc, &account) + account_margin)
+            + 4 * dpi / 96
+    } else {
+        let top_width = text_width(dc, &line1);
+        let bottom_width = text_width(dc, &line2) + if api_mode { account_margin } else { 0 };
+        top_width.max(bottom_width) + 16 * dpi / 96
+    };
+    let _ = SelectObject(dc, old_font);
+    let _ = DeleteObject(font);
+    let _ = ReleaseDC(taskbar, dc);
+    content_width.min(max_width)
+}
+
+fn detailed_second_left(dpi: i32) -> i32 {
+    88 * dpi / 96
 }
 
 unsafe fn attach(instance: windows::Win32::Foundation::HINSTANCE) -> bool {
@@ -354,7 +405,7 @@ unsafe fn attach(instance: windows::Win32::Foundation::HINSTANCE) -> bool {
     }
 
     let dpi = GetDpiForWindow(taskbar).max(96) as i32;
-    let width = taskbar_width(dpi);
+    let width = taskbar_width(taskbar, dpi);
     let height = taskbar_rect.bottom - taskbar_rect.top;
     let anchor_left = left_edge_before_notify(taskbar_rect, notify_rect);
     let (offset_x, offset_y) = MODEL
@@ -517,7 +568,7 @@ unsafe fn position_widget(hwnd: HWND) {
     let _ = GetWindowRect(taskbar, &mut taskbar_rect);
     let _ = GetWindowRect(notify, &mut notify_rect);
     let dpi = GetDpiForWindow(taskbar).max(96) as i32;
-    let width = taskbar_width(dpi);
+    let width = taskbar_width(taskbar, dpi);
     let anchor_left = left_edge_before_notify(taskbar_rect, notify_rect);
     let (enabled, offset_x, offset_y) = MODEL
         .lock()
@@ -662,22 +713,7 @@ unsafe fn render_gdi(hwnd: HWND, hdc: windows::Win32::Graphics::Gdi::HDC) {
     let dark = is_dark_mode();
     let foreground = if dark { 0x00F2F2F2 } else { 0x001A1A1A };
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-    let font = CreateFontW(
-        -(9 * dpi / 72),
-        0,
-        0,
-        0,
-        FW_NORMAL.0 as i32,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET.0 as u32,
-        0,
-        0,
-        DEFAULT_QUALITY.0 as u32,
-        0,
-        w!("Microsoft YaHei"),
-    );
+    let font = widget_font(dpi);
     let old_font = SelectObject(memory_dc, font);
     let _ = SetBkMode(memory_dc, TRANSPARENT);
     let _ = SetTextColor(memory_dc, COLORREF(foreground));
@@ -708,7 +744,7 @@ unsafe fn render_gdi(hwnd: HWND, hdc: windows::Win32::Graphics::Gdi::HDC) {
         let content_height = row_height * 2;
         let content_top = ((rect.bottom - rect.top - content_height) / 2).max(0);
         let first_left = 16 * dpi / 96;
-        let second_left = 88 * dpi / 96;
+        let second_left = detailed_second_left(dpi);
         let column_gap = 4 * dpi / 96;
         let right = rect.right - 4 * dpi / 96;
         let mut weekly_rect = RECT {
@@ -742,7 +778,7 @@ unsafe fn render_gdi(hwnd: HWND, hdc: windows::Win32::Graphics::Gdi::HDC) {
         let content_height = row_height * 2;
         let content_top = ((rect.bottom - rect.top - content_height) / 2).max(0);
         let first_left = 16 * dpi / 96;
-        let second_left = 88 * dpi / 96;
+        let second_left = detailed_second_left(dpi);
         let column_gap = 4 * dpi / 96;
         let right = rect.right - 4 * dpi / 96;
         let mut top_first = RECT {
@@ -862,8 +898,12 @@ fn account_occlusion_boundary(
     Some((sibling_rect.left - widget_rect.left).clamp(account_rect.left, account_rect.right))
 }
 
+fn account_safe_margin(dpi: i32) -> i32 {
+    (ACCOUNT_SAFE_MARGIN_PX * dpi / 96).max(4)
+}
+
 fn reserve_account_text_width(rect: &mut RECT, visible_right: i32, dpi: i32) -> i32 {
-    let margin = (ACCOUNT_SAFE_MARGIN_PX * dpi / 96).max(4);
+    let margin = account_safe_margin(dpi);
     rect.right = rect.right.min(visible_right).max(rect.left);
     rect.right = rect.right.saturating_sub(margin).max(rect.left);
     rect.right - rect.left
@@ -895,6 +935,15 @@ unsafe fn draw_left(rect: &mut RECT, value: &str, hdc: windows::Win32::Graphics:
     );
 }
 
+fn text_width(hdc: windows::Win32::Graphics::Gdi::HDC, value: &str) -> i32 {
+    let wide = value.encode_utf16().collect::<Vec<_>>();
+    let mut size = SIZE::default();
+    unsafe {
+        let _ = GetTextExtentPoint32W(hdc, &wide, &mut size);
+    }
+    size.cx
+}
+
 fn fit_account_name(
     value: &str,
     max_width: i32,
@@ -910,14 +959,7 @@ fn fit_account_name(
         ""
     };
     let name = value.strip_prefix(prefix).unwrap_or(value);
-    let measure_text = |candidate: &str| {
-        let wide = candidate.encode_utf16().collect::<Vec<_>>();
-        let mut size = SIZE::default();
-        unsafe {
-            let _ = GetTextExtentPoint32W(hdc, &wide, &mut size);
-        }
-        size.cx
-    };
+    let measure_text = |candidate: &str| text_width(hdc, candidate);
     let prefix_width = measure_text(prefix);
     if prefix_width >= max_width {
         return middle_ellipsis(value, max_width, measure_text);
