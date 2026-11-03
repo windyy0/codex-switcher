@@ -55,8 +55,8 @@ use windows::{
 use crate::{
     auth::{load_accounts, load_app_settings},
     types::{
-        AppSettings, AuthMode, TaskbarDoubleClickAction, TaskbarLayout, TaskbarResetDisplay,
-        UsageInfo, TASKBAR_MAX_WIDTH, TASKBAR_MIN_WIDTH,
+        AppSettings, AuthMode, ResetDisplay, TaskbarDoubleClickAction, TaskbarLayout, UsageInfo,
+        TASKBAR_MAX_WIDTH, TASKBAR_MIN_WIDTH,
     },
 };
 
@@ -89,7 +89,7 @@ struct WidgetModel {
     secondary_resets_at: Option<i64>,
     account: String,
     layout: TaskbarLayout,
-    reset_display: TaskbarResetDisplay,
+    reset_display: ResetDisplay,
     double_click_action: TaskbarDoubleClickAction,
     enabled: bool,
     chinese: bool,
@@ -1229,14 +1229,14 @@ fn selected_reset(model: &WidgetModel) -> (Option<i64>, ResetWindow) {
 fn reset_label(
     timestamp: Option<i64>,
     window: ResetWindow,
-    display: TaskbarResetDisplay,
+    display: ResetDisplay,
     primary_window_minutes: Option<i64>,
     chinese: bool,
 ) -> String {
     let now = chrono::Utc::now().timestamp();
     match display {
-        TaskbarResetDisplay::Countdown => reset_countdown_label_at(timestamp, now, chinese),
-        TaskbarResetDisplay::ExactTime => {
+        ResetDisplay::Countdown => reset_countdown_label_at(timestamp, now, chinese),
+        ResetDisplay::ExactTime => {
             exact_reset_label_at(timestamp, now, window, primary_window_minutes, chinese)
         }
     }

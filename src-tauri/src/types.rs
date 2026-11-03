@@ -119,7 +119,7 @@ pub enum TaskbarDoubleClickAction {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskbarResetDisplay {
+pub enum ResetDisplay {
     #[default]
     Countdown,
     ExactTime,
@@ -133,7 +133,7 @@ pub const TASKBAR_MAX_WIDTH: i32 = 336;
 pub struct TaskbarSettings {
     pub enabled: bool,
     pub layout: TaskbarLayout,
-    pub reset_display: TaskbarResetDisplay,
+    pub reset_display: ResetDisplay,
     pub double_click_action: TaskbarDoubleClickAction,
     pub last_error: Option<String>,
     pub width: i32,
@@ -146,7 +146,7 @@ impl Default for TaskbarSettings {
         Self {
             enabled: true,
             layout: TaskbarLayout::Detailed,
-            reset_display: TaskbarResetDisplay::Countdown,
+            reset_display: ResetDisplay::Countdown,
             double_click_action: TaskbarDoubleClickAction::ToggleFloating,
             last_error: None,
             width: TASKBAR_MIN_WIDTH,
@@ -182,6 +182,7 @@ pub struct FloatingSettings {
     pub click_through: bool,
     pub always_on_top: bool,
     pub compact_mode: bool,
+    pub reset_display: ResetDisplay,
     pub opacity: f64,
     pub position: Option<(i32, i32)>,
     pub size: Option<(u32, u32)>,
@@ -214,6 +215,7 @@ impl Default for FloatingSettings {
             click_through: false,
             always_on_top: true,
             compact_mode: false,
+            reset_display: ResetDisplay::Countdown,
             opacity: 0.92,
             position: None,
             size: None,
@@ -801,7 +803,7 @@ pub struct CreditStatusDetails {
 mod tests {
     use super::{
         parse_chatgpt_id_token_claims, AccountInfo, AppLanguage, AppSettings, CodexCloseBehavior,
-        CodexReopenBehavior, DockDisplayMode, FloatingSettings, StoredAccount, TaskbarResetDisplay,
+        CodexReopenBehavior, DockDisplayMode, FloatingSettings, ResetDisplay, StoredAccount,
         TrayDisplayMode, TASKBAR_MIN_WIDTH,
     };
     use base64::Engine;
@@ -897,7 +899,7 @@ mod tests {
     #[test]
     fn app_settings_default_missing_dock_display_mode_to_show_in_dock() {
         let settings: AppSettings =
-            serde_json::from_str(r#"{"tray_display_mode":"active_usage_text"}"#).unwrap();
+            serde_json::from_str(r#"{"tray_display_mode":"active_usage_text","floating":{}}"#).unwrap();
 
         assert_eq!(settings.tray_display_mode, TrayDisplayMode::ActiveUsageText);
         assert_eq!(settings.dock_display_mode, DockDisplayMode::ShowInDock);
@@ -907,16 +909,14 @@ mod tests {
         assert_eq!(settings.codex_reopen_behavior, CodexReopenBehavior::Ask);
         assert!(!settings.show_dual_clock);
         assert!(settings.taskbar.enabled);
-        assert_eq!(
-            settings.taskbar.reset_display,
-            TaskbarResetDisplay::Countdown
-        );
+        assert_eq!(settings.taskbar.reset_display, ResetDisplay::Countdown);
         assert_eq!(settings.taskbar.width, TASKBAR_MIN_WIDTH);
         assert_eq!(settings.taskbar.offset_x, 0);
         assert_eq!(settings.taskbar.offset_y, 0);
         assert!(settings.floating.enabled);
         assert!(!settings.floating.visible);
         assert!(!settings.floating.compact_mode);
+        assert_eq!(settings.floating.reset_display, ResetDisplay::Countdown);
         assert_eq!(settings.floating.opacity, 0.92);
     }
 

@@ -6,7 +6,7 @@ export type CodexCloseBehavior = "ask" | "graceful" | "force";
 export type CodexReopenBehavior = "ask" | "always" | "never";
 export type TaskbarLayout = "detailed" | "minimal" | "compact";
 export type TaskbarDoubleClickAction = "toggle_floating" | "open_main";
-export type TaskbarResetDisplay = "countdown" | "exact_time";
+export type ResetDisplay = "countdown" | "exact_time";
 export type FloatingField = "account" | "primary_usage" | "primary_reset" | "secondary_usage";
 export type AccountHealthStatus =
   | "healthy"
@@ -47,7 +47,7 @@ export interface AppSettings {
   taskbar: {
     enabled: boolean;
     layout: TaskbarLayout;
-    reset_display: TaskbarResetDisplay;
+    reset_display: ResetDisplay;
     double_click_action: TaskbarDoubleClickAction;
     last_error: string | null;
     width: number;
@@ -60,6 +60,7 @@ export interface AppSettings {
     click_through: boolean;
     always_on_top: boolean;
     compact_mode: boolean;
+    reset_display: ResetDisplay;
     opacity: number;
     position: [number, number] | null;
     size: [number, number] | null;

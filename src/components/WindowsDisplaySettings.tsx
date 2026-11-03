@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { invokeBackend } from "../lib/platform";
-import type { AppSettings, FloatingField, TaskbarDoubleClickAction, TaskbarLayout, TaskbarResetDisplay } from "../types";
+import type { AppSettings, FloatingField, TaskbarDoubleClickAction, TaskbarLayout, ResetDisplay } from "../types";
 import { SelectMenu } from "./SelectMenu";
 
 function Toggle({ value, label, onChange }: { value: boolean; label: string; onChange: (next: boolean) => void }) {
@@ -73,6 +73,12 @@ export function WindowsDisplaySettings({ section }: { section: "floating" | "tas
     if (fields.length) updateFloating({ visible_fields: fields });
   };
 
+  const resetDisplayLabel = t("settings.resetDisplay");
+  const resetDisplayOptions = [
+    { value: "countdown", label: t("settings.resetCountdown") },
+    { value: "exact_time", label: t("settings.resetExactTime") },
+  ];
+
   return <div className="space-y-6 opacity-100 transition-opacity" aria-busy={saving}>
     {section === "taskbar" && <section>
       <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">{t("settings.taskbarSection")}</h3>
@@ -80,7 +86,7 @@ export function WindowsDisplaySettings({ section }: { section: "floating" | "tas
         <div className="flex items-center justify-between gap-6 p-5"><div><div className="font-semibold text-gray-900 dark:text-gray-100">{t("settings.taskbarWidget")}</div><p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("settings.taskbarDescription")}</p></div><Toggle value={settings.taskbar.enabled} label={t("settings.taskbarWidget")} onChange={(enabled) => updateTaskbar({ enabled })} /></div>
         <div className="grid gap-4 border-t border-gray-100 p-5 dark:border-gray-800 sm:grid-cols-2">
           <label className="min-w-0 space-y-2 text-sm text-gray-600 dark:text-gray-300"><span>{t("settings.taskbarLayout")}</span><SelectMenu className="w-full" value={settings.taskbar.layout} onChange={(value) => updateTaskbar({ layout: value as TaskbarLayout })} ariaLabel={t("settings.taskbarLayout")} options={[{ value: "detailed", label: t("settings.layoutDetailed") }, { value: "minimal", label: t("settings.layoutMinimal") }, { value: "compact", label: t("settings.layoutCompact") }]} /></label>
-          <label className="min-w-0 space-y-2 text-sm text-gray-600 dark:text-gray-300"><span>{t("settings.taskbarResetDisplay")}</span><SelectMenu className="w-full" value={settings.taskbar.reset_display} onChange={(value) => updateTaskbar({ reset_display: value as TaskbarResetDisplay })} ariaLabel={t("settings.taskbarResetDisplay")} options={[{ value: "countdown", label: t("settings.resetCountdown") }, { value: "exact_time", label: t("settings.resetExactTime") }]} /></label>
+          <label className="min-w-0 space-y-2 text-sm text-gray-600 dark:text-gray-300"><span>{resetDisplayLabel}</span><SelectMenu className="w-full" value={settings.taskbar.reset_display} onChange={(value) => updateTaskbar({ reset_display: value as ResetDisplay })} ariaLabel={resetDisplayLabel} options={resetDisplayOptions} /></label>
           <label className="min-w-0 space-y-2 text-sm text-gray-600 dark:text-gray-300"><span>{t("settings.taskbarWidth")}</span><SelectMenu className="w-full" value={String(settings.taskbar.width)} onChange={(value) => updateTaskbar({ width: Number(value) })} ariaLabel={t("settings.taskbarWidth")} options={[{ value: "224", label: t("settings.taskbarWidthStandard") }, { value: "280", label: t("settings.taskbarWidthWide") }, { value: "336", label: t("settings.taskbarWidthExtraWide") }]} /></label>
           <label className="min-w-0 space-y-2 text-sm text-gray-600 dark:text-gray-300"><span>{t("settings.doubleClickAction")}</span><SelectMenu className="w-full" value={settings.taskbar.double_click_action} onChange={(value) => updateTaskbar({ double_click_action: value as TaskbarDoubleClickAction })} ariaLabel={t("settings.doubleClickAction")} options={[{ value: "toggle_floating", label: t("settings.actionFloating") }, { value: "open_main", label: t("settings.actionMain") }]} /></label>
         </div>
@@ -100,6 +106,16 @@ export function WindowsDisplaySettings({ section }: { section: "floating" | "tas
         <div className="grid gap-5 border-t border-gray-100 p-5 dark:border-gray-800 sm:grid-cols-2">
           <div className="space-y-3"><div className="flex items-center justify-between gap-3 text-sm"><span className="font-medium text-gray-800 dark:text-gray-100">{t("settings.alwaysOnTop")}</span><Toggle value={settings.floating.always_on_top} label={t("settings.alwaysOnTop")} onChange={(always_on_top) => updateFloating({ always_on_top })} /></div><p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t("settings.alwaysOnTopDescription")}</p></div>
           <div className="space-y-3"><div className="flex items-center justify-between gap-3 text-sm"><span className="font-medium text-gray-800 dark:text-gray-100">{t("settings.clickThrough")}</span><Toggle value={settings.floating.click_through} label={t("settings.clickThrough")} onChange={(click_through) => updateFloating({ click_through })} /></div><p className="text-xs leading-5 text-gray-500 dark:text-gray-400">{t("settings.clickThroughDescription")}</p></div>
+          <label className="min-w-0 space-y-2 text-sm text-gray-600 dark:text-gray-300 sm:col-span-2">
+            <span>{resetDisplayLabel}</span>
+            <SelectMenu
+              className="w-full"
+              value={settings.floating.reset_display}
+              onChange={(value) => updateFloating({ reset_display: value as ResetDisplay })}
+              ariaLabel={resetDisplayLabel}
+              options={resetDisplayOptions}
+            />
+          </label>
           <label className="text-sm sm:col-span-2"><span>{t("settings.opacity", { value: opacityDraft ?? Math.round(settings.floating.opacity * 100) })}</span><input className="mt-3 w-full accent-emerald-500" type="range" min="25" max="100" value={opacityDraft ?? Math.round(settings.floating.opacity * 100)} onInput={(event) => updateOpacity(Number(event.currentTarget.value))} /></label>
         </div>
         <div className="border-t border-gray-100 px-5 py-4 dark:border-gray-800"><div className="mb-3 text-sm font-medium">{t("settings.visibleFields")}</div><div className="flex flex-wrap gap-2">{(["account", "primary_usage", "primary_reset", "secondary_usage"] as FloatingField[]).map((field) => <button key={field} onClick={() => toggleField(field)} className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${settings.floating.visible_fields.includes(field) ? "border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300" : "border-gray-200 text-gray-500 dark:border-gray-700"}`}>{t(`settings.field_${field}`)}</button>)}</div></div>

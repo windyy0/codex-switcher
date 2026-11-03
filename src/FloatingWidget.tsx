@@ -9,11 +9,14 @@ import {
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { getEffectivePlanType } from "./lib/accountPlan";
+import { formatClockTime } from "./lib/timeDisplay";
 import { isMonthlyWindow } from "./lib/usageWindow";
 import { invokeBackend } from "./lib/platform";
 import type { AccountInfo, AppSettings, UsageInfo } from "./types";
 
 const REFRESH_MS = 60_000;
+// Match the taskbar's threshold using the unrounded usage percentage.
+const WEEKLY_EXHAUSTED_USED_PERCENT = 99.5;
 const FLOATING_HORIZONTAL_PADDING = 16;
 const FLOATING_CARD_VERTICAL_PADDING = 24;
 const FLOATING_BASE_CONTENT_WIDTH = 284;
@@ -63,6 +66,17 @@ function resetLabel(timestamp: number, t: TFunction): string {
   if (minutes > 0 && parts.length < 2) parts.push(t("usage.minutes", { count: minutes }));
 
   return parts.length > 0 ? parts.join(" ") : t("usage.now");
+}
+
+function exactResetTime(timestamp: number, longWindow: boolean, t: TFunction): string {
+  const remainingMs = timestamp * 1000 - Date.now();
+  if (remainingMs <= 0) return t("usage.now");
+
+  const date = new Date(timestamp * 1000);
+  if (longWindow && remainingMs >= 24 * 60 * 60 * 1000) {
+    return `${date.getMonth() + 1}.${date.getDate()}`;
+  }
+  return formatClockTime(date, undefined, "en-GB");
 }
 
 function exactResetParts(timestamp: number, locale: string): { date: string; weekday: string; time: string } {
@@ -186,28 +200,16 @@ export default function FloatingWidget() {
   const fields = useMemo(() => new Set(settings?.floating.visible_fields ?? []), [settings]);
   const primary = remaining(usage?.primary_used_percent ?? null);
   const secondary = remaining(usage?.secondary_used_percent ?? null);
-  const hasPrimaryWindow = Boolean(
-    usage &&
-      (usage.primary_used_percent != null ||
-        usage.primary_window_minutes != null ||
-        usage.primary_resets_at != null)
-  );
-  const hasSecondaryWindow = Boolean(
-    usage &&
-      (usage.secondary_used_percent != null ||
-        usage.secondary_window_minutes != null ||
-        usage.secondary_resets_at != null)
-  );
-  const activeReset = hasPrimaryWindow
-    ? usage?.primary_resets_at != null
-      ? {
-          kind: isMonthlyWindow(usage.primary_window_minutes) ? ("monthly" as const) : ("session" as const),
-          timestamp: usage.primary_resets_at,
-        }
-      : null
-    : hasSecondaryWindow && usage?.secondary_resets_at != null
+  const weeklyUsedPercent = usage?.secondary_used_percent;
+  const weeklyExhausted = weeklyUsedPercent != null && weeklyUsedPercent >= WEEKLY_EXHAUSTED_USED_PERCENT;
+  const activeReset = weeklyExhausted || usage?.primary_resets_at == null
+    ? usage?.secondary_resets_at != null
       ? { kind: "weekly" as const, timestamp: usage.secondary_resets_at }
-      : null;
+      : null
+    : {
+        kind: isMonthlyWindow(usage.primary_window_minutes) ? ("monthly" as const) : ("session" as const),
+        timestamp: usage.primary_resets_at,
+      };
   const showPrimaryUsage = fields.has("primary_usage") && primary !== null;
   const showSecondaryUsage = fields.has("secondary_usage") && secondary !== null;
   const showActiveReset = fields.has("primary_reset") && activeReset !== null;
@@ -762,14 +764,13 @@ export default function FloatingWidget() {
                   onBlur={() => setResetTooltipVisible(false)}
                 >
                   <ClockIcon />
-                  {t(
-                    activeReset.kind === "monthly"
-                      ? "usage.monthlyResetCountdown"
-                      : activeReset.kind === "session"
-                        ? "usage.sessionResetCountdown"
-                        : "usage.weeklyResetCountdown",
-                    { time: resetLabel(activeReset.timestamp, t) }
-                  )}
+                  {settings?.floating.reset_display === "exact_time"
+                    ? t(`usage.${activeReset.kind}ResetExact`, {
+                        time: exactResetTime(activeReset.timestamp, activeReset.kind !== "session", t),
+                      })
+                    : t(`usage.${activeReset.kind}ResetCountdown`, {
+                        time: resetLabel(activeReset.timestamp, t),
+                      })}
                 </button>
                 {resetTooltipVisible && exactReset && (
                   <div
