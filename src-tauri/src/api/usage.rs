@@ -61,6 +61,20 @@ struct AccountsCheckAccount {
     plan_type: Option<String>,
     #[serde(default, alias = "accountId")]
     account_id: Option<String>,
+    #[serde(default)]
+    structure: Option<String>,
+}
+
+impl AccountsCheckAccount {
+    fn has_personal_subscription(&self) -> bool {
+        let plan = self.plan_type.as_deref().unwrap_or_default();
+        match self.structure.as_deref() {
+            Some("personal") => !plan.eq_ignore_ascii_case("free"),
+            // Older responses may omit the workspace structure.
+            None => plan.eq_ignore_ascii_case("plus") || plan.eq_ignore_ascii_case("pro"),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,46 +198,45 @@ pub async fn fetch_chatgpt_account_metadata(
             .and_then(|entitlement| entitlement.expires_at),
     };
 
-    // `accounts/check` can resolve the default Personal workspace instead of
-    // the personal ChatGPT account represented by chatgpt_account_id. Compare
-    // the returned account identity before trusting its entitlement expiry.
-    // Map keys such as `default` are aliases and cannot prove ownership.
+    let Some(chatgpt_account_id) = chatgpt_account_id else {
+        return Ok(accounts_check_metadata);
+    };
+
+    // Even for the same account, the workspace entitlement can outlast the
+    // personal subscription. Use active_until for the subscription deadline.
     let selected_account_id = selected_entry
         .account
         .as_ref()
         .and_then(|account| account.account_id.as_deref())
         .or_else(|| (selected_key != "default").then_some(selected_key));
-    let personal_subscription_mismatch =
-        needs_personal_subscription_lookup(chatgpt_account_id, selected_account_id);
-
-    if !personal_subscription_mismatch {
+    let account_matches = selected_account_id.map(|id| id.eq_ignore_ascii_case(chatgpt_account_id));
+    if !needs_personal_subscription_lookup(account_matches, selected_entry.account.as_ref()) {
         return Ok(accounts_check_metadata);
     }
-
-    // The subscriptions endpoint is keyed by the personal account ID and is
-    // the authoritative source for active_until when accounts/check resolved
-    // a different workspace. If it fails, leave the expiry empty instead of
-    // showing a date that belongs to another account.
-    let Some(chatgpt_account_id) = chatgpt_account_id else {
-        return Ok(accounts_check_metadata);
-    };
 
     match fetch_chatgpt_subscription(access_token, chatgpt_account_id).await {
         Ok(subscription) => Ok(prefer_personal_subscription(
             accounts_check_metadata,
             subscription,
         )),
-        Err(error) => {
-            // Team/workspace accounts and older OAuth tokens may not have
-            // access to this browser-only endpoint. Do not keep an expiry from
-            // the mismatched workspace in that case.
-            eprintln!("[Account] Personal subscription lookup failed: {error}");
-            Ok(ChatGptAccountMetadata {
-                plan_type: accounts_check_metadata.plan_type,
-                subscription_expires_at: None,
-            })
+        Err(_) => {
+            // Some OAuth tokens cannot access the subscriptions endpoint.
+            // Only a verified account match can supply a fallback expiry.
+            let mut fallback = accounts_check_metadata;
+            if account_matches != Some(true) {
+                fallback.subscription_expires_at = None;
+            }
+            Ok(fallback)
         }
     }
+}
+
+fn needs_personal_subscription_lookup(
+    account_matches: Option<bool>,
+    account: Option<&AccountsCheckAccount>,
+) -> bool {
+    account_matches == Some(false)
+        || account.is_some_and(AccountsCheckAccount::has_personal_subscription)
 }
 
 async fn fetch_chatgpt_subscription(
@@ -277,16 +290,6 @@ fn prefer_personal_subscription(
         // when active_until is null (for example, a free account). The
         // workspace entitlement must never be paired with the personal plan.
         subscription_expires_at: personal_subscription.subscription_expires_at,
-    }
-}
-
-fn needs_personal_subscription_lookup(
-    personal_account_id: Option<&str>,
-    selected_account_id: Option<&str>,
-) -> bool {
-    match (personal_account_id, selected_account_id) {
-        (Some(personal), Some(selected)) => !personal.eq_ignore_ascii_case(selected),
-        _ => false,
     }
 }
 
@@ -865,19 +868,34 @@ mod tests {
     }
 
     #[test]
-    fn personal_subscription_lookup_is_only_for_a_different_account() {
+    fn matching_personal_account_still_needs_the_subscription_deadline() {
+        let account: AccountsCheckAccount = serde_json::from_str(
+            r#"{"account_id":"account-1","structure":"personal","plan_type":"plus"}"#,
+        )
+        .unwrap();
         assert!(needs_personal_subscription_lookup(
-            Some("personal-account"),
-            Some("workspace-account")
+            Some(true),
+            Some(&account)
         ));
-        assert!(!needs_personal_subscription_lookup(
-            Some("PERSONAL-ACCOUNT"),
-            Some("personal-account")
-        ));
-        assert!(!needs_personal_subscription_lookup(
-            Some("personal-account"),
-            None
-        ));
+    }
+
+    #[test]
+    fn subscription_lookup_skips_matching_workspaces_and_free_accounts() {
+        for (structure, plan) in [("workspace", "business"), ("personal", "free")] {
+            let account = AccountsCheckAccount {
+                account_id: Some("account-1".into()),
+                structure: Some(structure.into()),
+                plan_type: Some(plan.into()),
+            };
+            assert!(!needs_personal_subscription_lookup(
+                Some(true),
+                Some(&account)
+            ));
+            assert!(needs_personal_subscription_lookup(
+                Some(false),
+                Some(&account)
+            ));
+        }
     }
 
     #[test]

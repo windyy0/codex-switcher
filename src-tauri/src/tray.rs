@@ -764,11 +764,17 @@ fn poll_active_account_usage<R: Runtime>(app: AppHandle<R>) {
 fn should_refresh_account_metadata(
     account: &StoredAccount,
     now: chrono::DateTime<chrono::Utc>,
+    active_on_startup: bool,
 ) -> bool {
-    account.auth_mode == AuthMode::ChatGPT
-        && !account.disabled
-        && !account.health_blocks_account_actions()
-        && account
+    if account.auth_mode != AuthMode::ChatGPT
+        || account.disabled
+        || account.health_blocks_account_actions()
+    {
+        return false;
+    }
+
+    active_on_startup
+        || account
             .subscription_metadata_refreshed_at
             .is_none_or(|refreshed_at| {
                 now.signed_duration_since(refreshed_at)
@@ -781,28 +787,31 @@ fn should_refresh_account_metadata(
 /// or suspended. The command persists changed values; the accounts-file
 /// watcher above then refreshes the native menu and React views.
 fn poll_account_metadata() {
-    std::thread::spawn(move || loop {
-        let accounts = load_accounts()
-            .map(|store| store.accounts)
-            .unwrap_or_default();
-        let now = chrono::Utc::now();
-
-        for account in accounts
-            .into_iter()
-            .filter(|account| should_refresh_account_metadata(account, now))
-        {
-            let result = tauri::async_runtime::block_on(tokio::time::timeout(
-                ACCOUNT_METADATA_REQUEST_TIMEOUT,
-                crate::commands::refresh_account_metadata(account.id),
-            ));
-            if !matches!(result, Ok(Ok(_))) {
-                // Error bodies may contain account metadata. Keep background
-                // diagnostics deliberately generic.
-                eprintln!("[Account] Background subscription metadata refresh failed");
+    std::thread::spawn(move || {
+        let mut startup = true;
+        loop {
+            let store = load_accounts().unwrap_or_default();
+            let now = chrono::Utc::now();
+            for account in store.accounts {
+                let active_on_startup =
+                    startup && store.active_account_id.as_ref() == Some(&account.id);
+                if !should_refresh_account_metadata(&account, now, active_on_startup) {
+                    continue;
+                }
+                let result = tauri::async_runtime::block_on(tokio::time::timeout(
+                    ACCOUNT_METADATA_REQUEST_TIMEOUT,
+                    crate::commands::refresh_account_metadata(account.id),
+                ));
+                if !matches!(result, Ok(Ok(_))) {
+                    // Error bodies may contain account metadata. Keep background
+                    // diagnostics deliberately generic.
+                    eprintln!("[Account] Background subscription metadata refresh failed");
+                }
             }
-        }
 
-        std::thread::sleep(ACCOUNT_METADATA_REFRESH_INTERVAL);
+            startup = false;
+            std::thread::sleep(ACCOUNT_METADATA_REFRESH_INTERVAL);
+        }
     });
 }
 
@@ -853,18 +862,19 @@ mod tests {
             "refresh-token".into(),
             None,
         );
-        assert!(should_refresh_account_metadata(&account, now));
+        assert!(should_refresh_account_metadata(&account, now, false));
 
         account.subscription_metadata_refreshed_at = Some(now - chrono::Duration::hours(5));
-        assert!(!should_refresh_account_metadata(&account, now));
+        assert!(!should_refresh_account_metadata(&account, now, false));
+        assert!(should_refresh_account_metadata(&account, now, true));
         account.subscription_metadata_refreshed_at = Some(now - chrono::Duration::hours(7));
-        assert!(should_refresh_account_metadata(&account, now));
+        assert!(should_refresh_account_metadata(&account, now, false));
 
         account.disabled = true;
-        assert!(!should_refresh_account_metadata(&account, now));
+        assert!(!should_refresh_account_metadata(&account, now, true));
 
         let api_account = StoredAccount::new_api_key("API".into(), "api-key".into());
-        assert!(!should_refresh_account_metadata(&api_account, now));
+        assert!(!should_refresh_account_metadata(&api_account, now, true));
 
         account.disabled = false;
         crate::account_health::apply_health_observation(
@@ -875,7 +885,7 @@ mod tests {
                 "unauthorized",
             ),
         );
-        assert!(!should_refresh_account_metadata(&account, now));
+        assert!(!should_refresh_account_metadata(&account, now, true));
     }
 
     #[test]

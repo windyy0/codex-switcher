@@ -42,7 +42,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .shadow(false)
         .always_on_top(settings.floating.always_on_top)
         .skip_taskbar(true)
-        .visible(settings.floating.enabled && settings.floating.visible);
+        .visible(false);
 
         let window = builder.build()?;
         let _ = window.remove_menu();
@@ -53,10 +53,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             let _ = window.set_position(PhysicalPosition::new(x, y));
         }
         let _ = window.set_ignore_cursor_events(settings.floating.click_through);
-        create_controls_window(app, &settings)?;
-        if let Ok(position) = window.outer_position() {
-            position_controls(app, position);
-        }
+        create_controls_window(app)?;
+        set_visibility(&window, &settings, window.outer_position().ok());
         let app_handle = app.clone();
         window.on_window_event(move |event| {
             match event {
@@ -119,9 +117,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn create_controls_window<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) -> tauri::Result<()> {
+fn create_controls_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     if app.get_webview_window(FLOATING_CONTROLS_WINDOW).is_some() { return Ok(()); }
-    let position = settings.floating.position.unwrap_or((100, 100));
     let window = WebviewWindowBuilder::new(
         app,
         FLOATING_CONTROLS_WINDOW,
@@ -129,18 +126,13 @@ fn create_controls_window<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings
     )
     .title("Codex Usage Controls")
     .inner_size(180.0, 62.0)
-    .position((position.0 + 216) as f64, (position.1 + 20) as f64)
     .resizable(false)
     .decorations(false)
     .transparent(true)
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
-    .visible(
-        settings.floating.enabled
-            && settings.floating.visible
-            && settings.floating.click_through,
-    )
+    .visible(false)
     .build()?;
     let _ = window.remove_menu();
     Ok(())
@@ -172,15 +164,35 @@ fn position_controls<R: Runtime>(app: &AppHandle<R>, position: PhysicalPosition<
     place_controls_above_main(&controls, target);
 }
 
-pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) {
-    let Some(window) = app.get_webview_window(FLOATING_WINDOW) else { return; };
-    let preserved_position = window.outer_position().ok();
-    let _ = window.set_ignore_cursor_events(settings.floating.click_through);
-    if settings.floating.enabled && settings.floating.visible {
+fn set_visibility<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    settings: &AppSettings,
+    position: Option<PhysicalPosition<i32>>,
+) {
+    let visible = settings.floating.enabled && settings.floating.visible;
+    if visible {
         let _ = window.show();
     } else {
         let _ = window.hide();
     }
+    let app = window.app_handle();
+    if let Some(controls) = app.get_webview_window(FLOATING_CONTROLS_WINDOW) {
+        if visible && settings.floating.click_through {
+            if let Some(position) = position {
+                position_controls(app, position);
+            }
+            let _ = controls.show();
+        } else {
+            let _ = controls.hide();
+        }
+    }
+}
+
+pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) {
+    let Some(window) = app.get_webview_window(FLOATING_WINDOW) else { return; };
+    let preserved_position = window.outer_position().ok();
+    let _ = window.set_ignore_cursor_events(settings.floating.click_through);
+    set_visibility(&window, settings, preserved_position);
     if let Some(position) = preserved_position {
         apply_window_level(
             &window,
@@ -192,19 +204,6 @@ pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) {
         let _ = window.set_always_on_top(settings.floating.always_on_top);
         if !settings.floating.always_on_top && !settings.floating.click_through {
             let _ = window.set_focus();
-        }
-    }
-    if let Some(controls) = app.get_webview_window(FLOATING_CONTROLS_WINDOW) {
-        if settings.floating.enabled
-            && settings.floating.visible
-            && settings.floating.click_through
-        {
-            let _ = controls.show();
-            if let Some(position) = preserved_position {
-                position_controls(app, position);
-            }
-        } else {
-            let _ = controls.hide();
         }
     }
     let _ = app.emit_to(FLOATING_WINDOW, FLOATING_SETTINGS_EVENT, settings.clone());

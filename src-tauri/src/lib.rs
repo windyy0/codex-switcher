@@ -85,6 +85,12 @@ pub fn run() {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
                 app_menu::setup(app.handle())?;
+                #[cfg(target_os = "windows")]
+                if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                    // The window-state plugin restores the geometry during creation.
+                    window.show()?;
+                    let _ = window.set_focus();
+                }
                 tray::setup(app.handle())?;
                 floating::setup(app.handle())?;
                 #[cfg(target_os = "windows")]
