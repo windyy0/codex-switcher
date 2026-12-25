@@ -6,6 +6,8 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+## [0.110.6] - 2026-12-26
+
 ### Fixed
 
 - Fixed subscription expiry showing too late for some personal ChatGPT accounts. Codex Switcher now prefers the personal subscription end time even when the account IDs match and checks the active account’s subscription again at startup.
