@@ -6,6 +6,11 @@ The Chinese version is maintained in [CHANGELOG.md](./CHANGELOG.md); both files 
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed subscription expiry showing too late for some personal ChatGPT accounts. Codex Switcher now prefers the personal subscription end time even when the account IDs match and checks the active account’s subscription again at startup.
+- Fixed a brief flash in the top-left corner of the screen on Windows startup. The main window now restores its saved position and size before appearing. The floating widget, its controls, and the taskbar widget also appear after positioning.
+
 ## [0.110.5] - 2026-11-03
 
 ### Added
