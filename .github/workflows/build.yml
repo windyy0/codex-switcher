@@ -10,6 +10,10 @@ on:
         description: 'Version tag (e.g., v1.0.0)'
         required: true
         type: string
+      resume_macos:
+        description: 'Resume a Windows/Linux draft by building only macOS on Intel runners'
+        type: boolean
+        default: false
 
 # Every release writes the shared `releases/latest` updater endpoint. Serialize all
 # releases, plus each platform matrix, so neither platforms nor versions can race.
@@ -26,6 +30,7 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       release_id: ${{ steps.release.outputs.release_id }}
+      targets: ${{ steps.release.outputs.targets }}
     steps:
       - name: Checkout the release tag
         uses: actions/checkout@v5
@@ -48,6 +53,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          RESUME_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_macos }}
+          MACOS_RUNNER: ${{ inputs.resume_macos && 'macos-15-intel' || 'macos-latest' }}
         run: |
           set -euo pipefail
           node scripts/release.mjs --verify "$RELEASE_TAG"
@@ -58,7 +65,16 @@ jobs:
             gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
               jq -s --arg tag "$RELEASE_TAG" 'add | map(select(.tag_name == $tag)) | .[0] // null'
           )"
-          if [ "$release_json" != "null" ]; then
+          if [ "$RESUME_MACOS" = "true" ]; then
+            if ! jq -e --arg commit "$tag_commit" '
+              .draft == true and .prerelease == false and .target_commitish == $commit
+              and any(.assets[]; .name == "latest.json" and .state == "uploaded")
+            ' <<<"$release_json" >/dev/null; then
+              echo "Expected a draft for $RELEASE_TAG at $tag_commit with a partial updater manifest." >&2
+              exit 1
+            fi
+            release_id="$(jq -r '.id' <<<"$release_json")"
+          elif [ "$release_json" != "null" ]; then
             if [ "$(jq -r '.draft' <<<"$release_json")" != "true" ]; then
               echo "Release $RELEASE_TAG is already published; refusing to replace its assets." >&2
               exit 1
@@ -93,6 +109,15 @@ jobs:
             )"
           fi
 
+          targets="$(jq -cn --arg mac "$MACOS_RUNNER" --arg resume "$RESUME_MACOS" '
+            [
+              {platform: $mac, target: "aarch64-apple-darwin", name: "macos-arm64"},
+              {platform: $mac, target: "x86_64-apple-darwin", name: "macos-x64"},
+              {platform: "ubuntu-22.04", target: "x86_64-unknown-linux-gnu", name: "linux-x64"},
+              {platform: "windows-latest", target: "x86_64-pc-windows-msvc", name: "windows-x64"}
+            ] | if $resume == "true" then map(select(.platform == $mac)) else . end
+          ')"
+          printf 'targets=%s\n' "$targets" >> "$GITHUB_OUTPUT"
           printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           printf 'release_id=%s\n' "$release_id" >> "$GITHUB_OUTPUT"
 
@@ -104,19 +129,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        include:
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-            name: macos-arm64
-          - platform: macos-latest
-            target: x86_64-apple-darwin
-            name: macos-x64
-          - platform: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            name: linux-x64
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            name: windows-x64
+        include: ${{ fromJSON(needs.prepare.outputs.targets) }}
 
     runs-on: ${{ matrix.platform }}
 
